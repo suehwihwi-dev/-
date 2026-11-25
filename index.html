@@ -201,6 +201,9 @@
             </label>
             <button type="button" onclick="loadDemoSampleData()" class="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-stone-600 hover:bg-stone-50">예시 기록 채우기</button>
             <button type="button" onclick="confirmClearCurrentDay()" class="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-stone-600 hover:bg-stone-50">선택일 초기화</button>
+            <div class="border-t border-stone-100 my-0.5"></div>
+            <button type="button" onclick="NotionSync.configure()" class="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-stone-600 hover:bg-stone-50">노션 연동 설정</button>
+            <button type="button" onclick="NotionSync.syncAll()" class="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-stone-600 hover:bg-stone-50">노션 전체 동기화</button>
           </div>
         </details>
       </div>
@@ -1343,6 +1346,8 @@
       } catch (err) {
         // Ignore storage errors inside sandboxed contexts
       }
+      // 노션 자동 동기화: 지금 보고 있는 날짜를 '변경됨'으로 표시 (설정 안 했으면 아무것도 안 함)
+      if (window.NotionSync) window.NotionSync.markDirty(state.selectedDate);
     }
 
     function getDayRecord(dateStr) {
@@ -3787,6 +3792,171 @@
       if (!/^\d{4}-\d{2}$/.test(state.reportMonth || '')) state.reportMonth = todayKey.slice(0, 7);
       renderAll();
     });
+  </script>
+  <!-- 노션 자동 동기화 (Cloudflare Worker 중계). 설정 전에는 아무 동작도 하지 않음 -->
+  <script>
+    (function () {
+      const CFG_KEY = 'daily_care_notion_sync';        // { url, key }
+      const PENDING_KEY = 'daily_care_notion_pending'; // 아직 못 올린 날짜 목록
+      const FLOW_LABELS = ['없음', '적음', '보통', '많음'];
+      const DEBOUNCE_MS = 2500;
+      let timer = null;
+      let flushing = false;
+      let lastErrorToastAt = 0;
+
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+      function getCfg() {
+        try { const c = JSON.parse(localStorage.getItem(CFG_KEY)); return c && c.url && c.key ? c : null; }
+        catch (e) { return null; }
+      }
+      function getPending() {
+        try { const a = JSON.parse(localStorage.getItem(PENDING_KEY)); return Array.isArray(a) ? a : []; }
+        catch (e) { return []; }
+      }
+      function setPending(list) {
+        try { localStorage.setItem(PENDING_KEY, JSON.stringify(Array.from(new Set(list)).sort())); } catch (e) {}
+      }
+
+      // 하루치 기록 → 노션 한 줄 (키 이름 = 노션 열 이름)
+      function buildRow(date) {
+        const r = (state.days && state.days[date]) || {};
+        const list = v => (Array.isArray(v) ? v : []);
+        const meals = list(r.meals);
+        const bowels = list(r.bowels);
+        const workouts = list(r.workouts);
+        const sleepRecorded = isSleepRecorded(r) || (!!r.sleepQuality && r.sleepQuality !== '무난·보통');
+        const mood = r.moodLevel ? MOOD_META[r.moodLevel] : null;
+        const discharge = DISCHARGE_ITEMS.find(d => d.id === r.cervicalDischarge);
+        const flow = Number(r.flowLevel) || 0;
+
+        return {
+          날짜: date,
+          정신과약: !!r.psychMedTaken,
+          영양제: !!r.supplementTaken,
+          복용시각: (r.psychMedTaken || r.supplementTaken) ? (r.medTime || '') : '',
+          복용메모: r.medNote || '',
+          취침: sleepRecorded ? (r.bedTime || '') : '',
+          기상: sleepRecorded ? (r.wakeTime || '') : '',
+          수면시간: sleepRecorded ? Number(r.sleepHours) : null,
+          수면질: sleepRecorded ? (r.sleepQuality || '') : '',
+          총칼로리: meals.length ? meals.reduce((a, m) => a + (Number(m.kcal) || 0), 0) : null,
+          식사수: meals.length,
+          식단: meals.map(m => `[${m.type || ''} ${m.time || ''}] ${m.menu || ''} (${Number(m.kcal) || 0}kcal${m.fullness ? ', ' + m.fullness : ''})`).join('\n'),
+          배변횟수: bowels.length,
+          배변: bowels.map(b => `[${b.time || ''}] ${b.feeling || ''}${b.note ? ' - ' + b.note : ''}`).join('\n'),
+          운동시간: workouts.reduce((a, w) => a + (Number(w.minutes) || 0), 0),
+          운동: workouts.map(w => `${w.name || ''} ${Number(w.minutes) || 0}분 (${w.intensity || ''})`).join('\n'),
+          스트레칭: list(r.stretches).map(id => (STRETCH_ITEMS.find(s => s.id === id) || {}).label).filter(Boolean),
+          기분점수: r.moodLevel ? Number(r.moodLevel) : null,
+          기분: mood ? `${mood.emoji} ${mood.label}` : '',
+          감정: list(r.emotionTags),
+          기분메모: r.moodNote || '',
+          생리: !!(r.isPeriod || flow > 0),
+          출혈량: flow > 0 ? FLOW_LABELS[flow] || String(flow) : '',
+          분비물: discharge ? discharge.label : '',
+          생리증상: list(r.cycleSymptoms)
+        };
+      }
+
+      function hasData(date) {
+        const r = state.days && state.days[date];
+        return !!r && (isRecordedDay(r) || isSleepRecorded(r) || (!!r.moodNote && r.moodNote.trim() !== ''));
+      }
+
+      async function post(cfg, path, payload) {
+        const res = await fetch(cfg.url.replace(/\/+$/, '') + path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Sync-Key': cfg.key },
+          body: JSON.stringify(payload || {}),
+          keepalive: true
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        return data;
+      }
+
+      // 대기열에 있는 날짜를 하나씩 올린다 (노션 API 속도 제한 때문에 순차 처리)
+      async function flush(opts) {
+        opts = opts || {};
+        const cfg = getCfg();
+        if (!cfg || flushing || navigator.onLine === false) return { done: 0 };
+        flushing = true;
+        let done = 0;
+        let failed = null;
+        try {
+          while (getPending().length) {
+            const date = getPending()[0];
+            setPending(getPending().filter(d => d !== date)); // 전송 중 수정되면 다시 대기열에 들어옴
+            try {
+              await post(cfg, '/sync', { row: buildRow(date), createIfMissing: hasData(date) });
+              done++;
+            } catch (e) {
+              setPending(getPending().concat(date));
+              failed = e;
+              break;
+            }
+            if (getPending().length) await sleep(350);
+          }
+        } finally {
+          flushing = false;
+        }
+        if (failed && (opts.announce || Date.now() - lastErrorToastAt > 10 * 60 * 1000)) {
+          lastErrorToastAt = Date.now();
+          showToast('노션 동기화 실패: ' + failed.message + ' (나중에 다시 시도해요)', 'rose');
+        } else if (!failed && opts.announce) {
+          showToast(done ? `노션에 ${done}일치 기록을 올렸어요` : '노션과 이미 최신 상태예요', 'emerald');
+        }
+        return { done, failed };
+      }
+
+      function markDirty(date) {
+        if (!getCfg() || !/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return;
+        setPending(getPending().concat(date));
+        clearTimeout(timer);
+        timer = setTimeout(() => flush(), DEBOUNCE_MS);
+      }
+
+      async function configure() {
+        const cur = getCfg() || {};
+        const url = prompt('Cloudflare Worker 주소를 입력하세요\n(비우고 확인하면 노션 연동 해제)', cur.url || 'https://');
+        if (url === null) return;
+        if (!url.trim() || url.trim() === 'https://') {
+          localStorage.removeItem(CFG_KEY);
+          showToast('노션 연동을 해제했어요');
+          return;
+        }
+        const key = prompt('SYNC_KEY(동기화 비밀번호)를 입력하세요', cur.key || '');
+        if (!key) return;
+        const cfg = { url: url.trim(), key: key.trim() };
+        try {
+          const res = await post(cfg, '/setup', {});
+          localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+          showToast(res.added && res.added.length ? `노션 연결 완료! 열 ${res.added.length}개를 만들었어요` : '노션 연결 완료!', 'emerald');
+          if (confirm('지금까지의 기록을 노션에 한 번에 올릴까요?')) syncAll();
+        } catch (e) {
+          showToast('연결 실패: ' + e.message, 'rose');
+        }
+      }
+
+      function syncAll() {
+        if (!getCfg()) { configure(); return; }
+        const dates = Object.keys(state.days || {}).filter(hasData);
+        if (!dates.length) { showToast('올릴 기록이 없어요'); return; }
+        setPending(getPending().concat(dates));
+        showToast(`${dates.length}일치 기록을 노션에 올리는 중… (화면을 닫지 마세요)`);
+        flush({ announce: true });
+      }
+
+      window.NotionSync = { markDirty, flush, configure, syncAll, buildRow };
+
+      // 앱을 다시 열거나, 인터넷이 다시 연결되거나, 앱을 내릴 때 밀린 기록을 올린다
+      window.addEventListener('load', () => setTimeout(() => flush(), 1500));
+      window.addEventListener('online', () => flush());
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden' && getPending().length) { clearTimeout(timer); flush(); }
+      });
+    })();
   </script>
   <!-- PWA: 오프라인 캐시용 서비스 워커 등록 (기존 앱 로직과 무관) -->
   <script>
