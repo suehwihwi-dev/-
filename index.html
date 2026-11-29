@@ -2855,7 +2855,11 @@
 
       const cycleHeaderBadge = document.getElementById('cycleHeaderBadge');
       if (cycleHeaderBadge) {
-        cycleHeaderBadge.textContent = `${cycleInfo.phaseName.split(' ')[0]} · ${cycleInfo.dayLabel}`;
+        // 좁은 헤더라 길게 쓰면 잘린다 — 생리 중일 때만 일차를 붙이고 나머지는 단계만
+        const shortPhase = cycleInfo.phaseName.split(' ')[0];
+        cycleHeaderBadge.textContent = cycleInfo.isActualPeriod
+          ? `${shortPhase} · 생리 ${cycleInfo.cycleDay}일차`
+          : shortPhase;
       }
 
       const summaryPeriodTag = document.getElementById('summaryPeriodTag');
