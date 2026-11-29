@@ -459,6 +459,15 @@
           </div>
         </div>
       </section>
+
+      <!-- DAILY REVIEW (하루 총평) -->
+      <section class="bg-white rounded-xl p-4 border border-stone-200/80">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-semibold text-stone-800">하루 총평</h2>
+          <span id="dailyReviewSavedBadge" class="text-[11px] text-stone-400">자동 저장</span>
+        </div>
+        <textarea id="dailyReviewTextarea" rows="5" oninput="saveDailyReviewDebounced()" placeholder="오늘 하루 정리 — 잘한 것 · 아쉬운 것 · 내일 할 것" class="w-full p-3 rounded-lg border border-stone-200 bg-white text-sm leading-relaxed text-stone-800 focus:outline-none focus:border-stone-400 resize-none"></textarea>
+      </section>
     </div>
 
     <!-- TAB 2: MENSTRUAL CYCLE (간단 기록) -->
@@ -578,6 +587,15 @@
         </div>
         <p id="reportCyclePhaseNote" class="text-xs text-stone-500 mb-3 leading-relaxed"></p>
         <div id="reportCyclePhaseGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-3"></div>
+      </section>
+
+      <!-- Daily Reviews of the Month -->
+      <section class="bg-white rounded-xl p-4 border border-stone-200/80">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <h3 class="text-sm font-semibold text-stone-800">하루 총평 모아보기 <span id="reportReviewMonthLabel" class="text-xs font-normal text-stone-400"></span></h3>
+          <span id="reportReviewCount" class="text-[11px] text-stone-400"></span>
+        </div>
+        <div id="reportReviewList" class="space-y-2"></div>
       </section>
 
     </div>
@@ -1313,6 +1331,7 @@
     };
 
     let moodSaveTimer = null;
+    let dailyReviewSaveTimer = null;
 
     // --- Safe LocalStorage Helpers ---
     function loadStateFromStorage() {
@@ -1368,6 +1387,7 @@
           moodLevel: null,
           emotionTags: [],
           moodNote: '',
+          dailyReview: '',
           isPeriod: false,
           flowLevel: 0,
           cervicalDischarge: '',
@@ -1379,6 +1399,7 @@
       if (typeof d.supplementTaken !== 'boolean') d.supplementTaken = false;
       if (!d.medTime) d.medTime = '09:00';
       if (typeof d.medNote !== 'string') d.medNote = '';
+      if (typeof d.dailyReview !== 'string') d.dailyReview = '';
       if (!d.bedTime) d.bedTime = '00:30';
       if (!d.wakeTime) d.wakeTime = '08:00';
       if (!d.sleepQuality) d.sleepQuality = '무난·보통';
@@ -2379,6 +2400,20 @@
       }, 350);
     }
 
+    // 하루 총평: 한 줄 메모와 별도로 하루를 정리하는 긴 코멘트
+    function saveDailyReviewDebounced() {
+      const reviewEl = document.getElementById('dailyReviewTextarea');
+      const badgeEl = document.getElementById('dailyReviewSavedBadge');
+      const rec = getDayRecord(state.selectedDate);
+      if (reviewEl) rec.dailyReview = reviewEl.value;
+      if (badgeEl) badgeEl.textContent = '저장 중...';
+      if (dailyReviewSaveTimer) clearTimeout(dailyReviewSaveTimer);
+      dailyReviewSaveTimer = setTimeout(() => {
+        saveStateToStorage();
+        if (badgeEl) badgeEl.textContent = '자동 저장됨';
+      }, 350);
+    }
+
     // --- Menstrual Cycle & Cervical Discharge Calculations ---
     function selectCervicalDischarge(dischargeId) {
       const rec = getDayRecord(state.selectedDate);
@@ -2666,6 +2701,7 @@
           moodLevel: 5,
           emotionTags: ['✨ 상쾌함', '🔥 집중잘됨', '💪 활력넘침'],
           moodNote: '컨디션이 가볍고 음식 생각이 별로 없던 하루. 단백질 위주로 든든히 챙기고 운동도 개운하게 완료.',
+          dailyReview: '앱을 새로 만들고 처음 기록한 날. 아침 약·영양제를 챙기고 하체 운동까지 마쳤다.\n아쉬운 건 물을 거의 안 마신 것. 내일은 식사 전에 물부터 한 잔.',
           isPeriod: false,
           flowLevel: 0,
           cervicalDischarge: 'sticky',
@@ -2695,6 +2731,7 @@
           moodLevel: 4,
           emotionTags: ['🌿 차분함', '🔥 집중잘됨'],
           moodNote: '오전엔 차분하게 공부에 집중하고, 저녁엔 배가 크게 안 고파서 가볍게 먹고 마무리.',
+          dailyReview: '오전 집중이 잘 된 하루. 저녁을 가볍게 먹고 일찍 눕지 않은 것도 좋았다.\n내일은 스트레칭 하체도 같이 챙기기.',
           isPeriod: false,
           flowLevel: 0,
           cervicalDischarge: 'sticky',
@@ -2724,6 +2761,7 @@
           moodLevel: 4,
           emotionTags: ['🥰 행복함', '🌿 차분함'],
           moodNote: '식욕이 살짝 돌아온 날이었지만 구운 알배추로 든든하게 방어 성공!',
+          dailyReview: '식욕이 올라온 날이었지만 저녁을 알배추·닭가슴살로 정리해서 잘 넘겼다.\n산책 40분도 해냄. 이런 날이 쌓이면 된다.',
           isPeriod: false,
           flowLevel: 0,
           cervicalDischarge: 'creamy',
@@ -2756,7 +2794,7 @@
     function exportAllData() {
       const payload = Object.assign({}, state, {
         customFoods: getCustomFoods(),
-        appVersion: 'v8',
+        appVersion: 'v10',
         exportedAt: new Date().toISOString()
       });
       const dataStr = JSON.stringify(payload, null, 2);
@@ -3103,6 +3141,11 @@
       const moodTextarea = document.getElementById('moodNoteTextarea');
       if (moodTextarea && document.activeElement !== moodTextarea) {
         moodTextarea.value = rec.moodNote || '';
+      }
+
+      const reviewTextarea = document.getElementById('dailyReviewTextarea');
+      if (reviewTextarea && document.activeElement !== reviewTextarea) {
+        reviewTextarea.value = rec.dailyReview || '';
       }
 
       // Bottom Cycle & Cervical Discharge Banner in Today View
@@ -3772,6 +3815,42 @@
           return renderPhaseCard(phase, phaseCur, phasePrev);
         }).join('');
       }
+
+      renderMonthlyReviewList(curKey);
+    }
+
+    // 이 달에 적어둔 하루 총평 모아보기 (최근 날짜부터)
+    function renderMonthlyReviewList(monthKey) {
+      const listEl = document.getElementById('reportReviewList');
+      const countEl = document.getElementById('reportReviewCount');
+      const monthLabel = document.getElementById('reportReviewMonthLabel');
+      if (!listEl) return;
+      if (monthLabel) monthLabel.textContent = `· ${formatMonthLabel(monthKey)}`;
+
+      const items = Object.keys(state.days || {})
+        .filter(d => d.slice(0, 7) === monthKey)
+        .map(d => ({ date: d, text: String((state.days[d] && state.days[d].dailyReview) || '').trim() }))
+        .filter(it => it.text)
+        .sort((a, b) => (a.date < b.date ? 1 : -1));
+
+      if (countEl) countEl.textContent = items.length ? `${items.length}일 기록` : '';
+      if (!items.length) {
+        listEl.innerHTML = '<p class="text-xs text-stone-400">이 달에 적어둔 하루 총평이 아직 없어요.</p>';
+        return;
+      }
+      listEl.innerHTML = items.map(it => `
+        <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-3">
+          <button type="button" onclick="openReviewDate('${it.date}')" class="text-[11px] font-medium text-stone-600 hover:text-stone-900 mb-1">${formatKoreanDateWithDay(it.date)}</button>
+          <p class="text-xs md:text-sm text-stone-700 leading-relaxed whitespace-pre-wrap">${escapeHtml(it.text)}</p>
+        </div>
+      `).join('');
+    }
+
+    function openReviewDate(dateStr) {
+      state.selectedDate = dateStr;
+      saveStateToStorage();
+      switchMainTab('today');
+      renderAll();
     }
 
     function escapeHtml(str) {
@@ -3852,6 +3931,7 @@
           기분: mood ? `${mood.emoji} ${mood.label}` : '',
           감정: list(r.emotionTags),
           기분메모: r.moodNote || '',
+          총평: r.dailyReview || '',
           생리: !!(r.isPeriod || flow > 0),
           출혈량: flow > 0 ? FLOW_LABELS[flow] || String(flow) : '',
           분비물: discharge ? discharge.label : '',
@@ -3861,7 +3941,9 @@
 
       function hasData(date) {
         const r = state.days && state.days[date];
-        return !!r && (isRecordedDay(r) || isSleepRecorded(r) || (!!r.moodNote && r.moodNote.trim() !== ''));
+        return !!r && (isRecordedDay(r) || isSleepRecorded(r) ||
+          (!!r.moodNote && r.moodNote.trim() !== '') ||
+          (!!r.dailyReview && String(r.dailyReview).trim() !== ''));
       }
 
       async function post(cfg, path, payload) {
@@ -3948,10 +4030,24 @@
         flush({ announce: true });
       }
 
-      window.NotionSync = { markDirty, flush, configure, syncAll, buildRow };
+      // 앱이 새로 보내는 열(예: 총평)이 노션 DB에 없으면 하루 한 번, 조용히 만들어 달라고 요청한다
+      async function ensureSchemaDaily() {
+        const cfg = getCfg();
+        if (!cfg) return;
+        const MARK = 'daily_care_notion_schema_check';
+        const d = new Date();
+        const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        try { if (localStorage.getItem(MARK) === today) return; } catch (e) {}
+        try {
+          await post(cfg, '/setup', {});
+          try { localStorage.setItem(MARK, today); } catch (e) {}
+        } catch (e) {}
+      }
+
+      window.NotionSync = { markDirty, flush, configure, syncAll, buildRow, hasData, ensureSchemaDaily };
 
       // 앱을 다시 열거나, 인터넷이 다시 연결되거나, 앱을 내릴 때 밀린 기록을 올린다
-      window.addEventListener('load', () => setTimeout(() => flush(), 1500));
+      window.addEventListener('load', () => setTimeout(() => { ensureSchemaDaily().then(() => flush()); }, 1500));
       window.addEventListener('online', () => flush());
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden' && getPending().length) { clearTimeout(timer); flush(); }

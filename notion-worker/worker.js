@@ -38,6 +38,7 @@ const SCHEMA = {
   기분: 'select',
   감정: 'multi_select',
   기분메모: 'rich_text',
+  총평: 'rich_text',          // 하루 총평 (하루를 정리한 긴 코멘트)
   생리: 'checkbox',
   출혈량: 'select',
   분비물: 'select',
@@ -78,8 +79,18 @@ export default {
         }
         row.일자 = row.날짜;
         // 빈 날(기록 초기화 등)은 기존 페이지만 비우고, 새 페이지는 만들지 않는다
-        const result = await upsertRow(env, row, body.createIfMissing !== false);
-        return json({ ok: true, ...result }, 200, cors);
+        let schemaFixed = false;
+        let result;
+        try {
+          result = await upsertRow(env, row, body.createIfMissing !== false);
+        } catch (err) {
+          // 앱이 새 열(예: 총평)을 보내는데 DB에 그 열이 없으면, 한 번 만들어 주고 다시 시도한다
+          if (!isMissingPropertyError(err)) throw err;
+          await ensureSchema(env);
+          schemaFixed = true;
+          result = await upsertRow(env, row, body.createIfMissing !== false);
+        }
+        return json({ ok: true, schemaFixed, ...result }, 200, cors);
       }
       return json({ ok: false, error: 'not found' }, 404, cors);
     } catch (err) {
@@ -128,6 +139,12 @@ async function ensureSchema(env) {
     await notion(env, '/databases/' + env.NOTION_DB_ID, 'PATCH', { properties: patch });
   }
   return added;
+}
+
+// 노션 DB에 없는 열 이름을 보내서 생긴 오류인지 (열을 만들고 다시 시도하기 위함)
+function isMissingPropertyError(err) {
+  const msg = String((err && err.message) || err);
+  return /not a property|property .*does not exist|could not find property/i.test(msg);
 }
 
 async function upsertRow(env, row, createIfMissing) {
