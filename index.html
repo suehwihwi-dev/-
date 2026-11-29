@@ -360,10 +360,7 @@
                   </select>
                 </div>
               </div>
-              <div class="flex gap-2">
-                <input type="text" id="bowelNoteInput" placeholder="메모 (선택)" onkeydown="if(event.key==='Enter'){addBowelEntry();}" class="flex-1 px-2.5 py-2 rounded-lg border border-stone-200 bg-white text-xs text-stone-800 focus:outline-none focus:border-stone-400" />
-                <button type="button" onclick="addBowelEntry()" class="px-3 py-2 rounded-lg bg-stone-600 hover:bg-stone-700 text-white text-xs font-medium shrink-0">기록</button>
-              </div>
+              <button type="button" onclick="addBowelEntry()" class="w-full py-2 rounded-lg bg-stone-600 hover:bg-stone-700 text-white text-xs font-medium transition">기록</button>
             </div>
 
             <div id="bowelListContainer" class="space-y-2 max-h-56 overflow-y-auto custom-scroll pr-1"></div>
@@ -411,10 +408,7 @@
 
         <!-- MOOD -->
         <section class="bg-white rounded-xl p-4 border border-stone-200/80">
-          <div class="flex items-center justify-between mb-3">
-            <h2 class="text-sm font-semibold text-stone-800">기분 · 메모</h2>
-            <span id="moodSavedBadge" class="text-[11px] text-stone-400">자동 저장</span>
-          </div>
+          <h2 class="text-sm font-semibold text-stone-800 mb-3">기분</h2>
 
           <div class="grid grid-cols-5 gap-1.5 mb-3" id="moodLevelGrid">
             <button type="button" onclick="selectMoodLevel(5)" id="moodBtn-5" class="py-2 rounded-lg border border-stone-200 text-center hover:bg-stone-50 transition">
@@ -439,9 +433,7 @@
             </button>
           </div>
 
-          <div class="flex flex-wrap gap-1.5 mb-3" id="emotionTagGrid"></div>
-
-          <textarea id="moodNoteTextarea" rows="3" oninput="saveMoodNoteDebounced()" placeholder="오늘 한 줄" class="w-full p-2.5 rounded-lg border border-stone-200 bg-white text-xs md:text-sm text-stone-800 focus:outline-none focus:border-stone-400 resize-none"></textarea>
+          <div class="flex flex-wrap gap-1.5" id="emotionTagGrid"></div>
         </section>
 
       </div>
@@ -449,15 +441,13 @@
       <!-- CYCLE SUMMARY STRIP -->
       <section class="bg-white rounded-xl p-4 border border-stone-200/80">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-baseline gap-2 min-w-0">
-            <h2 class="text-sm font-semibold text-stone-800 shrink-0">생리주기</h2>
-            <span id="todayCyclePhasePill" class="text-xs text-stone-500 truncate">주기 분석</span>
-          </div>
+          <h2 class="text-sm font-semibold text-stone-800 shrink-0">생리주기</h2>
           <div class="flex items-center gap-1.5 shrink-0">
             <button type="button" id="quickTogglePeriodBtn" onclick="togglePeriodOnSelectedDate()" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-stone-600 hover:bg-stone-700 text-white transition">생리 중 체크</button>
             <button type="button" onclick="switchMainTab('cycle')" class="px-3 py-1.5 rounded-lg text-xs text-stone-500 border border-stone-200 transition">자세히</button>
           </div>
         </div>
+        <p id="todayCyclePhasePill" class="mt-2 text-xs text-stone-500 leading-relaxed">생리주기 계산 중</p>
       </section>
 
       <!-- DAILY REVIEW (하루 총평) -->
@@ -1330,7 +1320,6 @@
       days: {}
     };
 
-    let moodSaveTimer = null;
     let dailyReviewSaveTimer = null;
 
     // --- Safe LocalStorage Helpers ---
@@ -2280,18 +2269,17 @@
     function addBowelEntry() {
       const timeInput = document.getElementById('bowelTimeInput');
       const feelingSelect = document.getElementById('bowelFeelingSelect');
-      const noteInput = document.getElementById('bowelNoteInput');
 
       const rec = getDayRecord(state.selectedDate);
+      // v11: 메모 입력란 제거 — 기록은 시간·상태만. note는 기존 데이터 호환을 위해 빈 문자열로 둔다.
       rec.bowels.push({
         id: 'bowel_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         time: timeInput && timeInput.value ? timeInput.value : '09:00',
         feeling: feelingSelect ? feelingSelect.value : '✨ 완전 개운·쾌변!',
-        note: (noteInput ? noteInput.value : '').trim()
+        note: ''
       });
 
       rec.bowels.sort((a, b) => a.time.localeCompare(b.time));
-      if (noteInput) noteInput.value = '';
       saveStateToStorage();
       renderAll();
       showToast('오늘 배변 기록이 저장되었어요! 🚽', 'emerald');
@@ -2387,20 +2375,7 @@
       renderAll();
     }
 
-    function saveMoodNoteDebounced() {
-      const noteEl = document.getElementById('moodNoteTextarea');
-      const badgeEl = document.getElementById('moodSavedBadge');
-      const rec = getDayRecord(state.selectedDate);
-      if (noteEl) rec.moodNote = noteEl.value;
-      if (badgeEl) badgeEl.textContent = '저장 중...';
-      if (moodSaveTimer) clearTimeout(moodSaveTimer);
-      moodSaveTimer = setTimeout(() => {
-        saveStateToStorage();
-        if (badgeEl) badgeEl.textContent = '자동 저장됨';
-      }, 350);
-    }
-
-    // 하루 총평: 한 줄 메모와 별도로 하루를 정리하는 긴 코멘트
+    // 하루 총평: 하루를 정리하는 긴 코멘트 (v10)
     function saveDailyReviewDebounced() {
       const reviewEl = document.getElementById('dailyReviewTextarea');
       const badgeEl = document.getElementById('dailyReviewSavedBadge');
@@ -2544,7 +2519,8 @@
         detailedTip = '• <strong>추천 스트레칭·운동:</strong> 상·하체 2분할 스트레칭, 폼롤러 릴리즈, 가벼운 홈트<br>• <strong>호르몬·분비물 특징:</strong> 점액이 탁하고 끈적해지거나 줄어들며, 생리 전 면역력이 떨어지면 분비물 이상이나 가려움이 생기기 쉬워요.<br>• <strong>셀프 케어:</strong> 호르몬 변화로 수면이 얕아지거나 예민해질 수 있으니 자정 전후 취침 루틴을 편안하게 유지해 주세요.';
       }
 
-      const dayLabel = isActualPeriod ? `생리 ${cycleDay}일차` : `주기 ${cycleDay}일차`;
+      // v11: '주기 N일차'가 헷갈린다는 피드백 → 생리 중이 아니면 '생리 시작 후 N일째'로 표현
+      const dayLabel = isActualPeriod ? `생리 ${cycleDay}일차` : `생리 시작 후 ${cycleDay}일째`;
 
       return {
         cycleDay,
@@ -2552,6 +2528,7 @@
         periodLen,
         cycleStartDate: baseStart,
         anchorStart: cycleStart,
+        isProjected: baseStart !== cycleStart,
         nextStartDate,
         daysUntilNext,
         ovulationDate,
@@ -2563,6 +2540,19 @@
         isActualPeriod,
         dayLabel
       };
+    }
+
+    function formatNextPeriodLabel(daysUntilNext) {
+      const d = Number(daysUntilNext);
+      if (!isFinite(d)) return '다음 생리 미정';
+      if (d > 0) return `다음 생리 D-${d}`;
+      if (d === 0) return '다음 생리 오늘 예정';
+      return '다음 생리 예정일 지남';
+    }
+
+    function cycleSummaryLine(cycleInfo) {
+      const startLabel = `${formatShortDate(cycleInfo.cycleStartDate)}${cycleInfo.isProjected ? '(예상)' : ''} 시작`;
+      return `${cycleInfo.dayLabel} · ${formatNextPeriodLabel(cycleInfo.daysUntilNext)} · ${startLabel} → ${formatShortDate(cycleInfo.nextStartDate)} 예정`;
     }
 
     function togglePeriodOnSelectedDate() {
@@ -2794,7 +2784,7 @@
     function exportAllData() {
       const payload = Object.assign({}, state, {
         customFoods: getCustomFoods(),
-        appVersion: 'v10',
+        appVersion: 'v11',
         exportedAt: new Date().toISOString()
       });
       const dataStr = JSON.stringify(payload, null, 2);
@@ -3138,11 +3128,6 @@
         }).join('');
       }
 
-      const moodTextarea = document.getElementById('moodNoteTextarea');
-      if (moodTextarea && document.activeElement !== moodTextarea) {
-        moodTextarea.value = rec.moodNote || '';
-      }
-
       const reviewTextarea = document.getElementById('dailyReviewTextarea');
       if (reviewTextarea && document.activeElement !== reviewTextarea) {
         reviewTextarea.value = rec.dailyReview || '';
@@ -3153,7 +3138,8 @@
       const todayCycleDesc = document.getElementById('todayCycleDesc');
       const quickTogglePeriodBtn = document.getElementById('quickTogglePeriodBtn');
       if (todayCyclePhasePill) {
-        todayCyclePhasePill.textContent = `${cycleInfo.phaseName} · ${cycleInfo.dayLabel} · 예정 D-${cycleInfo.daysUntilNext}`;
+        const shortPhase = cycleInfo.phaseName.split(' (')[0];
+        todayCyclePhasePill.textContent = `${shortPhase} · ${cycleInfo.dayLabel} · ${formatNextPeriodLabel(cycleInfo.daysUntilNext)}`;
       }
       if (todayCycleDesc) {
         todayCycleDesc.textContent = cycleInfo.shortAdvice;
@@ -3192,10 +3178,7 @@
     function renderCycleView(rec, cycleInfo) {
       const summaryEl = document.getElementById('cycleSummaryText');
       if (summaryEl) {
-        const periodLabel = cycleInfo.isActualPeriod
-          ? '생리 중'
-          : (cycleInfo.cycleDay <= cycleInfo.periodLen ? '생리 예정' : `생리까지 ${cycleInfo.daysUntilNext}일`);
-        summaryEl.textContent = `${cycleInfo.dayLabel} · ${periodLabel} · 시작 ${formatShortDate(cycleInfo.cycleStartDate)} · 다음 예정 ${formatShortDate(cycleInfo.nextStartDate)}`;
+        summaryEl.textContent = cycleSummaryLine(cycleInfo);
       }
 
       const toggleBtn = document.getElementById('cyclePeriodToggleBtn');
